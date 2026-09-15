@@ -1186,7 +1186,6 @@ impl App {
         let supported = &preset.supported_reasoning_efforts;
 
         configured_effort
-            .filter(|effort| **effort != ReasoningEffortConfig::Ultra)
             .filter(|effort| supported.iter().any(|option| option.effort == **effort))
             .cloned()
             .or_else(|| {
@@ -1546,6 +1545,33 @@ mod tests {
                 (Some("gpt-5.5"), Some(expected_default_effort))
             );
         }
+    }
+
+    #[tokio::test]
+    async fn conversation_reasoning_preserves_explicit_ultra_default() {
+        let mut app = make_test_app().await;
+        let mut preset = app.model_catalog.try_list_models().unwrap().remove(0);
+        preset.model = "saved-ultra-model".to_string();
+        preset
+            .supported_reasoning_efforts
+            .push(ReasoningEffortPreset {
+                effort: ReasoningEffortConfig::Ultra,
+                description: "Ultra reasoning".to_string(),
+            });
+        app.model_catalog = Arc::new(ModelCatalog::new(vec![preset], None));
+        app.config.model = Some("saved-ultra-model".to_string());
+        app.config.model_reasoning_effort = Some(ReasoningEffortConfig::Ultra);
+        let effort =
+            app.on_apply_advanced_reasoning("saved-ultra-model", ReasoningEffortConfig::Ultra);
+        let fresh = app.config.clone();
+        assert_eq!(effort, Some(ReasoningEffortConfig::Ultra));
+        assert_eq!(
+            (fresh.model, fresh.model_reasoning_effort),
+            (
+                Some("saved-ultra-model".to_string()),
+                Some(ReasoningEffortConfig::Ultra)
+            )
+        );
     }
 
     #[tokio::test]
