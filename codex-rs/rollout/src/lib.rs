@@ -108,6 +108,7 @@ pub use compression::RolloutCompressionTrigger;
 pub use compression::RolloutLineReader;
 pub use compression::existing_rollout_path;
 pub use compression::open_rollout_line_reader;
+pub use compression::open_rollout_line_reader_with_limit;
 pub use compression::plain_rollout_path;
 pub use compression::read_rollout_lines;
 pub use compression::spawn_rollout_compression_worker;
