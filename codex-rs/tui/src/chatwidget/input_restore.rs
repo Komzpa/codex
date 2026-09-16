@@ -279,33 +279,38 @@ impl ChatWidget {
         &mut self,
     ) -> Option<(QueuedUserMessage, UserMessageHistoryRecord)> {
         if self.input_queue.rejected_steers_queue.is_empty() {
-            let queue = &mut self.input_queue;
-            let message = queue.queued_user_messages.pop_front()?;
-            let mut next_history = || {
-                queue
-                    .queued_user_message_history_records
-                    .pop_front()
-                    .unwrap_or(UserMessageHistoryRecord::UserMessageText)
+            let queued_message = {
+                let queue = &mut self.input_queue;
+                let message = queue.queued_user_messages.pop_front()?;
+                let mut next_history = || {
+                    queue
+                        .queued_user_message_history_records
+                        .pop_front()
+                        .unwrap_or(UserMessageHistoryRecord::UserMessageText)
+                };
+                let history = next_history();
+                if let MessageDelivery::RetrySteer {
+                    turn_id,
+                    ready: true,
+                    ..
+                } = &message.delivery
+                {
+                    // Merge only at dispatch: until now each steer could still receive its own echo.
+                    let count = queue.queued_user_messages.iter().take_while(|row| {
+                        matches!(&row.delivery, MessageDelivery::RetrySteer { turn_id: id, ready: true, .. } if id == turn_id)
+                    }).count();
+                    let mut messages = vec![(message.into_user_message(), history)];
+                    for row in queue.queued_user_messages.drain(..count) {
+                        messages.push((row.into_user_message(), next_history()));
+                    }
+                    let (message, history) = merge_user_messages_with_history_record(messages);
+                    (message.into(), history)
+                } else {
+                    (message, history)
+                }
             };
-            let history = next_history();
-            let MessageDelivery::RetrySteer {
-                turn_id,
-                ready: true,
-                ..
-            } = &message.delivery
-            else {
-                return Some((message, history));
-            };
-            // Merge only at dispatch: until now each steer could still receive its own echo.
-            let count = queue.queued_user_messages.iter().take_while(|row| {
-                matches!(&row.delivery, MessageDelivery::RetrySteer { turn_id: id, ready: true, .. } if id == turn_id)
-            }).count();
-            let mut messages = vec![(message.into_user_message(), history)];
-            for row in queue.queued_user_messages.drain(..count) {
-                messages.push((row.into_user_message(), next_history()));
-            }
-            let (message, history) = merge_user_messages_with_history_record(messages);
-            Some((message.into(), history))
+            self.publish_queued_followup_count();
+            Some(queued_message)
         } else {
             // Reply envelopes must remain separate messages so other clients can read them.
             let count = self
@@ -362,6 +367,7 @@ impl ChatWidget {
 
     pub(super) fn pop_latest_queued_composer_state(&mut self) -> Option<ThreadComposerState> {
         if let Some(queued) = self.input_queue.queued_user_messages.pop_back() {
+            self.publish_queued_followup_count();
             self.input_queue.recovered_queue &= self.input_queue.has_queued_follow_up_messages()
                 || !self.input_queue.pending_steers.is_empty();
             let history_record = self
@@ -1155,6 +1161,7 @@ impl ChatWidget {
             self.input_queue.clear();
             self.restore_composer_state(Default::default());
         }
+        self.publish_queued_followup_count();
         self.input_queue.recovered_queue &= self.input_queue.has_queued_follow_up_messages()
             || !self.input_queue.pending_steers.is_empty();
         let effort = self.effective_reasoning_effort();
