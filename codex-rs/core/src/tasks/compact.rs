@@ -3,6 +3,8 @@ use std::sync::Arc;
 use super::SessionTask;
 use super::SessionTaskResult;
 use super::emit_compact_metric;
+use crate::compact::run_compact_task;
+use crate::compact_model_fallback::should_fall_back_to_local_compaction;
 use crate::session::TurnInput;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
@@ -67,12 +69,24 @@ impl SessionTask for CompactTask {
                     "remote_v2",
                     /*manual*/ true,
                 );
-                crate::compact_remote_v2::run_remote_compact_task(
+                match crate::compact_remote_v2::run_remote_compact_task(
                     session.clone(),
-                    step_context,
-                    world_state,
+                    Arc::clone(&step_context),
+                    Arc::clone(&world_state),
                 )
                 .await
+                {
+                    Err(err) if should_fall_back_to_local_compaction(&err) => {
+                        emit_compact_metric(
+                            &session.services.session_telemetry,
+                            "local",
+                            /*manual*/ true,
+                        );
+                        // The task already emitted `TurnStarted`; local compaction reuses that turn.
+                        run_compact_task(session.clone(), step_context, world_state).await
+                    }
+                    result => result,
+                }
             }
             RemoteCompactionSupport::Unsupported => {
                 emit_compact_metric(
@@ -80,7 +94,7 @@ impl SessionTask for CompactTask {
                     "local",
                     /*manual*/ true,
                 );
-                crate::compact::run_compact_task(session.clone(), step_context, world_state).await
+                run_compact_task(session.clone(), step_context, world_state).await
             }
         };
         if let Err(err) = result {
