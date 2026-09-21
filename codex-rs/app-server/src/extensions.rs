@@ -101,6 +101,7 @@ pub(crate) fn thread_extensions(
                     .features
                     .enabled(codex_features::Feature::DeferGoalTools),
                 max_goal_token_budget: config.max_goal_token_budget,
+                update_plan_enabled: config.update_plan_enabled,
             },
         );
     }
