@@ -7,6 +7,7 @@ mod events;
 mod extension;
 mod metrics;
 mod runtime;
+mod schedule;
 mod steering;
 mod tool;
 
@@ -24,4 +25,7 @@ pub use extension::GoalExtensionConfig;
 pub use extension::install_with_backend;
 pub use runtime::GoalRuntimeHandle;
 pub use runtime::PreviousGoalSnapshot;
+pub use schedule::local_goal_timezone;
+pub use schedule::model_reminder;
+pub use schedule::summarize_goal_execution;
 pub use tool::CreateGoalRequest;
