@@ -12422,16 +12422,6 @@ class GetWorkspaceMessagesResponse(BaseModel):
     ]
 
 
-class GoalQuotaSnapshot(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    captured_at: Annotated[int, Field(alias="capturedAt")]
-    limits: list[RateLimitSnapshot]
-    scope_id: Annotated[str, Field(alias="scopeId")]
-    source: str
-
-
 class HookCompletedNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -12920,49 +12910,6 @@ class SubAgentSessionSource(BaseModel):
 
 class SessionSource(RootModel[SessionSourceValue | CustomSessionSource | SubAgentSessionSource]):
     root: SessionSourceValue | CustomSessionSource | SubAgentSessionSource
-
-
-class ThreadGoal(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    created_at: Annotated[int, Field(alias="createdAt")]
-    initial_quota_snapshots: Annotated[
-        list[GoalQuotaSnapshot], Field(alias="initialQuotaSnapshots")
-    ]
-    initial_token_budget: Annotated[int | None, Field(alias="initialTokenBudget")] = None
-    objective: str
-    stages: list[ThreadGoalStage]
-    status: ThreadGoalStatus
-    thread_id: Annotated[str, Field(alias="threadId")]
-    time_used_seconds: Annotated[int, Field(alias="timeUsedSeconds")]
-    timezone: str | None = None
-    token_budget: Annotated[int | None, Field(alias="tokenBudget")] = None
-    tokens_used: Annotated[int, Field(alias="tokensUsed")]
-    updated_at: Annotated[int, Field(alias="updatedAt")]
-
-
-class ThreadGoalGetResponse(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    goal: ThreadGoal | None = None
-
-
-class ThreadGoalSetResponse(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    goal: ThreadGoal
-
-
-class ThreadGoalUpdatedNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    goal: ThreadGoal
-    thread_id: Annotated[str, Field(alias="threadId")]
-    turn_id: Annotated[str | None, Field(alias="turnId")] = None
 
 
 class AgentMessageThreadItem(BaseModel):
@@ -13512,6 +13459,16 @@ class GetAccountRateLimitsResponse(BaseModel):
     ] = None
 
 
+class GoalQuotaSnapshot(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    captured_at: Annotated[int, Field(alias="capturedAt")]
+    limits: list[RateLimitSnapshot]
+    scope_id: Annotated[str, Field(alias="scopeId")]
+    source: str
+
+
 class ItemCompletedNotification(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -13650,23 +13607,6 @@ class ReviewStartResponse(BaseModel):
         str, Field(alias="reviewThreadId", description="The thread id supplied to `review/start`.")
     ]
     turn: Turn
-
-
-class ThreadGoalUpdatedServerNotification(BaseModel):
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-    emitted_at_ms: Annotated[
-        int | None,
-        Field(
-            alias="emittedAtMs",
-            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
-        ),
-    ] = None
-    method: Annotated[
-        Literal["thread/goal/updated"], Field(title="Thread/goal/updatedNotificationMethod")
-    ]
-    params: ThreadGoalUpdatedNotification
 
 
 class TurnStartedServerNotification(BaseModel):
@@ -13944,6 +13884,49 @@ class ThreadForkResponse(BaseModel):
     ]
     service_tier: Annotated[str | None, Field(alias="serviceTier")] = None
     thread: Thread
+
+
+class ThreadGoal(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    created_at: Annotated[int, Field(alias="createdAt")]
+    initial_quota_snapshots: Annotated[
+        list[GoalQuotaSnapshot], Field(alias="initialQuotaSnapshots")
+    ]
+    initial_token_budget: Annotated[int | None, Field(alias="initialTokenBudget")] = None
+    objective: str
+    stages: list[ThreadGoalStage]
+    status: ThreadGoalStatus
+    thread_id: Annotated[str, Field(alias="threadId")]
+    time_used_seconds: Annotated[int, Field(alias="timeUsedSeconds")]
+    timezone: str | None = None
+    token_budget: Annotated[int | None, Field(alias="tokenBudget")] = None
+    tokens_used: Annotated[int, Field(alias="tokensUsed")]
+    updated_at: Annotated[int, Field(alias="updatedAt")]
+
+
+class ThreadGoalGetResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    goal: ThreadGoal | None = None
+
+
+class ThreadGoalSetResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    goal: ThreadGoal
+
+
+class ThreadGoalUpdatedNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    goal: ThreadGoal
+    thread_id: Annotated[str, Field(alias="threadId")]
+    turn_id: Annotated[str | None, Field(alias="turnId")] = None
 
 
 class ThreadListResponse(BaseModel):
@@ -14648,6 +14631,23 @@ class ThreadStartedServerNotification(BaseModel):
     ] = None
     method: Annotated[Literal["thread/started"], Field(title="Thread/startedNotificationMethod")]
     params: ThreadStartedNotification
+
+
+class ThreadGoalUpdatedServerNotification(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    emitted_at_ms: Annotated[
+        int | None,
+        Field(
+            alias="emittedAtMs",
+            description="Unix timestamp (in milliseconds) when app-server emitted this notification.",
+        ),
+    ] = None
+    method: Annotated[
+        Literal["thread/goal/updated"], Field(title="Thread/goal/updatedNotificationMethod")
+    ]
+    params: ThreadGoalUpdatedNotification
 
 
 class ItemAutoApprovalReviewStartedServerNotification(BaseModel):
