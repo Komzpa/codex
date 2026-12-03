@@ -5,6 +5,8 @@ patches that upstream did not yet cover. The archive used to reconstruct the
 set was `9c57bef5d1`; the entries below describe the current behavior, not the
 old replay chronology.
 
+Compatibility repair: the upstream route-rate-limit API bridge regression uses the literal `x-request-id` header because its former `REQUEST_ID_HEADER` constant was removed by upstream's shared-header refactor. Keep all 429/subreason/retry assertions. Remove this one-line test-only repair when upstream's API suite compiles independently; oracle: `cargo test --locked -p codex-api --lib` (234 passed).
+
 Dropped as already upstream: `build: support OpenSSL 4 in the local source build`;
 upstream `codex-rs/Cargo.lock` now pins `openssl-sys` 0.9.118 and `openssl` 0.10.82, newer than the
 0.9.117 / 0.10.81 pins this patch carried.
