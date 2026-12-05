@@ -1,13 +1,13 @@
 # Local source-refresh patches
 
-This branch is rebased on upstream `e6a7862259f202b94bee752e717eb5ea0ca63ff3`. It retains focused
+This branch is rebased on upstream `90a95a566e863d014d9357fcc3a3ca4b4d41ff67`. It retains focused
 patches that upstream did not yet cover. The archive used to reconstruct the
 set was `9c57bef5d1`; the entries below describe the current behavior, not the
 old replay chronology.
 
-Dropped as already upstream: `build: support OpenSSL 4 in the local source build`;
-upstream `codex-rs/Cargo.lock` now pins `openssl-sys` 0.9.118 and `openssl` 0.10.82, newer than the
-0.9.117 / 0.10.81 pins this patch carried.
+Dropped as already upstream:
+- `build: support OpenSSL 4 in the local source build`: upstream `codex-rs/Cargo.lock` now pins `openssl-sys` 0.9.118 and `openssl` 0.10.82, newer than the 0.9.117 / 0.10.81 pins this patch carried.
+- `test(api): repair upstream request-id fixture after header refactor`: upstream `c8fa4de470` updated the route rate limit test to use literal `x-request-id` directly.
 
 Before dropping any entry, compare the current upstream implementation and its
 tests with the stated behavior. Matching names or a nearby refactor is not
