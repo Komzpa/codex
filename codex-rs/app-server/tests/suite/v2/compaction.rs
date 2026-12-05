@@ -394,7 +394,12 @@ async fn mid_turn_compaction_rehydrates_current_goal(route: CompactionRoute) -> 
         ]),
         responses::sse(vec![summary.clone(), responses::ev_completed("compact")]),
         responses::sse(vec![
-            responses::ev_function_call("finish", "update_goal", r#"{"status":"complete"}"#),
+            responses::ev_function_call_with_namespace(
+                "finish",
+                "goals",
+                "update_goal",
+                r#"{"status":"complete"}"#,
+            ),
             responses::ev_completed_with_tokens("finish", /*total_tokens*/ 200),
         ]),
         responses::sse(vec![
