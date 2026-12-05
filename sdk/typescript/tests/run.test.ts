@@ -37,6 +37,7 @@ describe("Codex", () => {
       ];
       expect(result.items).toEqual(expectedItems);
       expect(result.usage).toEqual({
+        cache_write_input_tokens: 0,
         cached_input_tokens: 12,
         input_tokens: 42,
         output_tokens: 5,
@@ -201,6 +202,7 @@ describe("Codex", () => {
     try {
       const thread = client.startThread({
         model: "gpt-test-1",
+        threadSource: "automated_review",
         sandboxMode: "workspace-write",
       });
       await thread.run("apply options");
@@ -215,6 +217,11 @@ describe("Codex", () => {
 
       expectPair(commandArgs, ["--sandbox", "workspace-write"]);
       expectPair(commandArgs, ["--model", "gpt-test-1"]);
+      expectPair(commandArgs, ["--thread-source", "automated_review"]);
+      const metadata = JSON.parse(payload!.headers["x-codex-turn-metadata"] as string) as {
+        thread_source?: string;
+      };
+      expect(metadata.thread_source).toBe("automated_review");
     } finally {
       cleanup();
       restore();
@@ -222,36 +229,81 @@ describe("Codex", () => {
     }
   });
 
-  it("passes modelReasoningEffort to exec", async () => {
+  it("passes cyber access program selections only to the turns that specify them", async () => {
     const { url, close } = await startResponsesTestProxy({
-      statusCode: 200,
       responseBodies: [
-        sse(
-          responseStarted("response_1"),
-          assistantMessage("Reasoning effort applied", "item_1"),
-          responseCompleted("response_1"),
-        ),
+        sse(responseCompleted("response_1")),
+        sse(responseCompleted("response_2")),
+        sse(responseCompleted("response_3")),
+        sse(responseCompleted("response_4")),
       ],
     });
-
     const { args: spawnArgs, restore } = codexExecSpy();
     const { client, cleanup } = createMockClient(url);
 
     try {
-      const thread = client.startThread({
-        modelReasoningEffort: "high",
-      });
-      await thread.run("apply reasoning effort");
+      const thread = client.startThread();
+      await thread.run("select blue", { cyberAccessProgram: "daybreak_blue" });
+      const threadId = thread.id;
+      expect(threadId).toEqual(expect.any(String));
 
-      const commandArgs = spawnArgs[0];
-      expect(commandArgs).toBeDefined();
-      expectPair(commandArgs, ["--config", 'model_reasoning_effort="high"']);
+      const streamed = await thread.runStreamed("select red", {
+        cyberAccessProgram: "daybreak_red",
+      });
+      for await (const _ of streamed.events) {
+        // Consume the streamed turn before resuming the thread.
+      }
+      await thread.run("select standard", { cyberAccessProgram: "standard" });
+      await thread.run("use automatic selection");
+
+      expect(spawnArgs).toHaveLength(4);
+      expectPair(spawnArgs[0], ["--cyber-access-program", "daybreak_blue"]);
+      expectPair(spawnArgs[1], ["--cyber-access-program", "daybreak_red"]);
+      expectPair(spawnArgs[2], ["--cyber-access-program", "standard"]);
+      expect(spawnArgs[3]).not.toContain("--cyber-access-program");
+      for (const args of spawnArgs.slice(1)) {
+        expectPair(args, ["resume", threadId!]);
+      }
     } finally {
       cleanup();
       restore();
       await close();
     }
-  });
+  }, 15_000);
+
+  it.each(["high", "persistent"] as const)(
+    "passes %s modelReasoningEffort to exec",
+    async (effort) => {
+      const { url, close } = await startResponsesTestProxy({
+        statusCode: 200,
+        responseBodies: [
+          sse(
+            responseStarted("response_1"),
+            assistantMessage("Reasoning effort applied", "item_1"),
+            responseCompleted("response_1"),
+          ),
+        ],
+      });
+
+      const { args: spawnArgs, restore } = codexExecSpy();
+      const { client, cleanup } = createMockClient(url);
+
+      try {
+        const thread = client.startThread({
+          modelReasoningEffort: effort,
+        });
+        await thread.run("apply reasoning effort");
+
+        const commandArgs = spawnArgs[0];
+        expect(commandArgs).toBeDefined();
+        expectPair(commandArgs, ["--config", `model_reasoning_effort="${effort}"`]);
+      } finally {
+        cleanup();
+        restore();
+        await close();
+      }
+    },
+  );
 
   it("passes networkAccessEnabled to exec", async () => {
     const { url, close } = await startResponsesTestProxy({
@@ -315,13 +367,13 @@ describe("Codex", () => {
     }
   });
 
-  it("passes webSearchMode to exec", async () => {
+  it.each(["cached", "indexed"] as const)("passes %s webSearchMode to exec", async (mode) => {
     const { url, close } = await startResponsesTestProxy({
       statusCode: 200,
       responseBodies: [
         sse(
           responseStarted("response_1"),
-          assistantMessage("Web search cached", "item_1"),
+          assistantMessage(`Web search ${mode}`, "item_1"),
           responseCompleted("response_1"),
         ),
       ],
@@ -332,13 +384,13 @@ describe("Codex", () => {
 
     try {
       const thread = client.startThread({
-        webSearchMode: "cached",
+        webSearchMode: mode,
       });
       await thread.run("test web search mode");
 
       const commandArgs = spawnArgs[0];
       expect(commandArgs).toBeDefined();
-      expectPair(commandArgs, ["--config", 'web_search="cached"']);
+      expectPair(commandArgs, ["--config", `web_search="${mode}"`]);
     } finally {
       cleanup();
       restore();
@@ -427,8 +479,8 @@ describe("Codex", () => {
       config: {
         approval_policy: "never",
         sandbox_workspace_write: { network_access: true },
-        retry_budget: 3,
-        tool_rules: { allow: ["git status", "git diff"] },
+        project_doc_max_bytes: 4096,
+        shell_environment_policy: { exclude: ["VAR_A", "VAR_B"] },
       },
     });
 
@@ -440,8 +492,8 @@ describe("Codex", () => {
       expect(commandArgs).toBeDefined();
       expectPair(commandArgs, ["--config", 'approval_policy="never"']);
       expectPair(commandArgs, ["--config", "sandbox_workspace_write.network_access=true"]);
-      expectPair(commandArgs, ["--config", "retry_budget=3"]);
-      expectPair(commandArgs, ["--config", 'tool_rules.allow=["git status", "git diff"]']);
+      expectPair(commandArgs, ["--config", "project_doc_max_bytes=4096"]);
+      expectPair(commandArgs, ["--config", 'shell_environment_policy.exclude=["VAR_A", "VAR_B"]']);
     } finally {
       cleanup();
       restore();
@@ -479,6 +531,48 @@ describe("Codex", () => {
         'approval_policy="on-request"',
       ]);
       expect(approvalPolicyOverrides.at(-1)).toBe('approval_policy="on-request"');
+    } finally {
+      cleanup();
+      restore();
+      await close();
+    }
+  });
+
+  it("passes raw permission maps unchanged while preserving override precedence", async () => {
+    const { url, close } = await startResponsesTestProxy({
+      statusCode: 200,
+      responseBodies: [
+        sse(
+          responseStarted("response_1"),
+          assistantMessage("Raw config overrides applied", "item_1"),
+          responseCompleted("response_1"),
+        ),
+      ],
+    });
+
+    // TODO(anp): Add the sandbox helper to the SDK workflow so this can use a deny-read override.
+    const writablePath = path.join(os.tmpdir(), "codex-sdk-config.env");
+    const permissionOverride = `permissions.sdk_test.filesystem={":root"="read",${JSON.stringify(writablePath)}="write"}`;
+    const { args: spawnArgs, restore } = codexExecSpy();
+    const { client, cleanup } = createTestClient({
+      baseUrl: url,
+      apiKey: "test",
+      config: { approval_policy: "never", default_permissions: "sdk_test" },
+      configOverrides: [permissionOverride, 'approval_policy="on-failure"'],
+    });
+
+    try {
+      const thread = client.startThread({ approvalPolicy: "on-request" });
+      await thread.run("apply raw config overrides");
+
+      const commandArgs = spawnArgs[0];
+      expectPair(commandArgs, ["--config", permissionOverride]);
+      expectPair(commandArgs, ["--config", 'default_permissions="sdk_test"']);
+      expect(collectConfigValues(commandArgs, "approval_policy")).toEqual([
+        'approval_policy="never"',
+        'approval_policy="on-failure"',
+        'approval_policy="on-request"',
+      ]);
     } finally {
       cleanup();
       restore();
@@ -762,13 +856,18 @@ describe("Codex", () => {
       })(),
     });
     const { client, cleanup } = createMockClient(url);
+    const { restore, waitForExit } = codexExecSpy();
 
     try {
       const thread = client.startThread();
       await expect(thread.run("fail")).rejects.toThrow("stream disconnected before completion:");
     } finally {
+      restore();
       cleanup();
       await close();
+      // run() stops reading at turn.failed. Let the CLI release its writer lock
+      // before afterEach removes the temporary CODEX_HOME.
+      await waitForExit();
     }
   }, 10000); // TODO(pakrym): remove timeout
 });

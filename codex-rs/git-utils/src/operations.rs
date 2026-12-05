@@ -2,9 +2,38 @@ use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Command;
+
+use codex_protocol::shell_environment::scrub_non_inheritable_env_vars;
 
 use crate::GitToolingError;
+
+const DISABLED_HOOKS_PATH: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+/// Decode one Git C-quoted path for a text-only command argument.
+/// Reject invalid UTF-8 instead of substituting a different filename.
+pub fn decode_git_path(line: &str) -> Option<String> {
+    let (bytes, consumed) = gix::quote::ansi_c::undo(line.into()).ok()?;
+    if consumed != line.len() {
+        return None;
+    }
+    std::str::from_utf8(bytes.as_ref()).ok().map(str::to_owned)
+}
+
+/// Encodes Git overrides without treating equals signs in keys as separators.
+pub fn git_config_override_env(
+    overrides: impl IntoIterator<Item = (String, String)>,
+) -> Vec<(String, String)> {
+    let overrides: Vec<_> = overrides.into_iter().collect();
+    if overrides.is_empty() {
+        return Vec::new();
+    }
+    let mut environment = vec![("GIT_CONFIG_COUNT".to_owned(), overrides.len().to_string())];
+    for (index, (key, value)) in overrides.into_iter().enumerate() {
+        environment.push((format!("GIT_CONFIG_KEY_{index}"), key));
+        environment.push((format!("GIT_CONFIG_VALUE_{index}"), value));
+    }
+    environment
+}
 
 pub(crate) fn ensure_git_repository(path: &Path) -> Result<(), GitToolingError> {
     match run_git_for_stdout(
@@ -98,12 +127,19 @@ where
 {
     let iterator = args.into_iter();
     let (lower, upper) = iterator.size_hint();
-    let mut args_vec = Vec::with_capacity(upper.unwrap_or(lower));
+    let mut args_vec = Vec::with_capacity(upper.unwrap_or(lower) + 4);
+    args_vec.push(OsString::from("-c"));
+    args_vec.push(OsString::from(crate::SAFE_BARE_REPOSITORY_CONFIG));
+    // Keep internal Git helper commands independent of configured hook directories.
+    args_vec.push(OsString::from("-c"));
+    args_vec.push(OsString::from(format!(
+        "core.hooksPath={DISABLED_HOOKS_PATH}"
+    )));
     for arg in iterator {
         args_vec.push(OsString::from(arg.as_ref()));
     }
     let command_string = build_command_string(&args_vec);
-    let mut command = Command::new("git");
+    let mut command = codex_utils_process::background_command("git");
     command.current_dir(dir);
     if let Some(envs) = env {
         for (key, value) in envs {
@@ -111,6 +147,7 @@ where
         }
     }
     command.args(&args_vec);
+    scrub_non_inheritable_env_vars(&mut command);
     let output = command.output()?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
