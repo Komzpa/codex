@@ -241,6 +241,7 @@ where
         &'a self,
         _session_store: &'a ExtensionData,
         thread_store: &'a ExtensionData,
+        _step_store: &'a ExtensionData,
     ) -> ExtensionFuture<'a, Vec<PromptFragment>> {
         Box::pin(async move {
             let Some(config) = thread_store.get::<GoalExtensionConfig>() else {

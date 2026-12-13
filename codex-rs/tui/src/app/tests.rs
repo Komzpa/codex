@@ -9432,6 +9432,8 @@ async fn thread_goal_pause_and_resume_without_a_goal_explain_how_to_create_one()
             Some("Keep this objective".into()),
             Some(ThreadGoalStatus::Paused),
             /*token_budget*/ None,
+            /*timezone*/ None,
+            /*stages*/ None,
         )
         .await?;
     std::fs::write(

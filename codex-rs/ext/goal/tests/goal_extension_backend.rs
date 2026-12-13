@@ -2004,11 +2004,12 @@ impl GoalExtensionHarness {
     }
 
     async fn thread_context(&self) -> Vec<codex_extension_api::PromptFragment> {
+        let step_store = ExtensionData::new("step");
         let mut context = Vec::new();
         for contributor in self.registry.context_contributors() {
             context.extend(
                 contributor
-                    .contribute_thread_context(&self.session_store, &self.thread_store)
+                    .contribute_thread_context(&self.session_store, &self.thread_store, &step_store)
                     .await,
             );
         }

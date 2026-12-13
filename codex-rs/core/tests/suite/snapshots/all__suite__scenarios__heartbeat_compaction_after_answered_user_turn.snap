@@ -48,4 +48,6 @@ Scenario: A context-only heartbeat compacts mid-turn after an answered user ques
 04:function_call_output/agent.automation_run:<heartbeat>Prepare Monday's report.</heartbeat>
 05:message/developer:
     <heartbeat_instructions>Run the scheduled heartbeat.</heartbeat_instructions>
-06:compaction:encrypted=true; chars=10; hash=9b80d3940c4476a7
+06:function_call/update_plan:{"plan":[{"status":"in_progress","step":"Check updates"}]}
+07:function_call_output:Plan updated
+08:compaction:encrypted=true; chars=10; hash=9b80d3940c4476a7

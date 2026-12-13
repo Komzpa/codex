@@ -765,7 +765,10 @@ async fn returning_to_a_running_task_restores_its_partial_reply() -> Result<()> 
             let goal = Some("Goal paused while away".into());
             let status = Some(protocol::ThreadGoalStatus::Paused);
             source
-                .thread_goal_set(thread_id, goal, status, /*token_budget*/ None)
+                .thread_goal_set(
+                    thread_id, goal, status, /*token_budget*/ None, /*timezone*/ None,
+                    /*stages*/ None,
+                )
                 .await?;
         }
         let policy = AskForApproval::OnRequest;
