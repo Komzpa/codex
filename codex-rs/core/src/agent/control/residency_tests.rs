@@ -26,6 +26,7 @@ use codex_protocol::protocol::TurnAbortedEvent;
 use codex_protocol::protocol::TurnCompleteEvent;
 use pretty_assertions::assert_eq;
 use std::sync::Arc;
+use std::time::Duration;
 
 #[tokio::test]
 async fn residency_slot_reservation_unloads_oldest_idle_v2_agent() {
@@ -242,6 +243,148 @@ async fn interrupted_v2_agent_is_lost_after_residency_eviction() {
         },
         Ok(_) => panic!("expected evicted thread to be missing"),
     }
+}
+
+#[tokio::test]
+async fn completed_v2_agent_evicts_after_idle_delay_and_retains_reload_state() {
+    let mut config = test_config().await;
+    let _ = config.features.enable(Feature::MultiAgentV2);
+    let _ = config.features.enable(Feature::Sqlite);
+    config.multi_agent_v2.max_concurrent_threads_per_session = 4;
+    let temp_home = tempfile::tempdir().expect("create temp home");
+    config.codex_home = temp_home.path().to_path_buf().try_into().unwrap();
+    config.cwd = temp_home.path().to_path_buf().try_into().unwrap();
+    let manager = ThreadManager::with_models_provider_and_home_for_tests(
+        CodexAuth::from_api_key("dummy"),
+        config.model_provider.clone(),
+        config.codex_home.to_path_buf(),
+        Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
+    );
+    let root = manager
+        .start_thread(StartThreadOptions::new(config.clone()))
+        .await
+        .expect("start root thread");
+    let control = root
+        .thread
+        .session
+        .services
+        .local_agent_runtime
+        .control(root.thread.session.session_id());
+    control.runtime.register_session_root(root.thread_id, None);
+    let child_path = AgentPath::try_from("/root/worker_idle").unwrap();
+    let source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+        parent_thread_id: root.thread_id,
+        depth: 1,
+        agent_path: Some(child_path),
+        agent_nickname: None,
+        agent_role: None,
+    });
+    let child_id = control
+        .spawn_agent(config.clone(), Vec::new(), Some(source))
+        .await
+        .expect("spawn registered v2 child");
+    let child_thread = manager.get_thread(child_id).await.expect("loaded child");
+    mark_thread_completed(child_thread.as_ref()).await;
+    drop(child_thread);
+
+    control.schedule_completed_idle_eviction(child_id, Duration::from_millis(50));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    match manager.get_thread(child_id).await {
+        Err(err) => match err.details() {
+            CodexErrorDetails::ThreadNotFound(thread_id) => assert_eq!(*thread_id, child_id),
+            _ => panic!("expected idle-evicted thread to be missing, got {err:?}"),
+        },
+        Ok(_) => panic!("expected idle-evicted thread to be missing"),
+    }
+    let listed = control
+        .list_agents(&SessionSource::Cli, None)
+        .await
+        .expect("list agents");
+    assert!(
+        listed.iter().all(|agent| agent.thread_id != child_id),
+        "idle-evicted completed child should not remain in live list_agents"
+    );
+    assert!(
+        control.runtime.registry.evicted_environments(child_id).is_some(),
+        "idle eviction must retain EvictedEnvironments for transparent follow-up reload"
+    );
+}
+
+#[tokio::test]
+async fn completed_v2_agent_idle_eviction_cancels_when_touched() {
+    let mut config = test_config().await;
+    let _ = config.features.enable(Feature::MultiAgentV2);
+    config.multi_agent_v2.max_concurrent_threads_per_session = 4;
+    let temp_home = tempfile::tempdir().expect("create temp home");
+    config.codex_home = temp_home.path().to_path_buf().try_into().unwrap();
+    config.cwd = temp_home.path().to_path_buf().try_into().unwrap();
+    let manager = ThreadManager::with_models_provider_and_home_for_tests(
+        CodexAuth::from_api_key("dummy"),
+        config.model_provider.clone(),
+        config.codex_home.to_path_buf(),
+        Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
+    );
+    let root = manager
+        .start_thread(StartThreadOptions::new(config.clone()))
+        .await
+        .expect("start root thread");
+    let control = manager.agent_control();
+    let state = control.runtime.upgrade().expect("thread manager live");
+    let membership = control.runtime.admit_start().expect("admit residency work");
+    let slot = control
+        .reserve_v2_residency_slot(&state, &config, &membership, ThreadId::new())
+        .await
+        .expect("reserve slot");
+    let child = spawn_v2_subagent(&control, &state, config.clone(), root.thread_id, slot).await;
+    mark_thread_completed(child.thread.as_ref()).await;
+
+    control.schedule_completed_idle_eviction(child.thread_id, Duration::from_millis(80));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    control.runtime.touch_v2_recipient(child.thread.as_ref());
+    tokio::time::sleep(Duration::from_millis(120)).await;
+
+    assert!(
+        manager.get_thread(child.thread_id).await.is_ok(),
+        "touching a completed worker before the idle deadline must cancel pending idle eviction"
+    );
+}
+
+#[tokio::test]
+async fn interrupted_v2_agent_is_not_auto_evicted_by_idle_timer() {
+    let mut config = test_config().await;
+    let _ = config.features.enable(Feature::MultiAgentV2);
+    config.multi_agent_v2.max_concurrent_threads_per_session = 4;
+    let temp_home = tempfile::tempdir().expect("create temp home");
+    config.codex_home = temp_home.path().to_path_buf().try_into().unwrap();
+    config.cwd = temp_home.path().to_path_buf().try_into().unwrap();
+    let manager = ThreadManager::with_models_provider_and_home_for_tests(
+        CodexAuth::from_api_key("dummy"),
+        config.model_provider.clone(),
+        config.codex_home.to_path_buf(),
+        Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
+    );
+    let root = manager
+        .start_thread(StartThreadOptions::new(config.clone()))
+        .await
+        .expect("start root thread");
+    let control = manager.agent_control();
+    let state = control.runtime.upgrade().expect("thread manager live");
+    let membership = control.runtime.admit_start().expect("admit residency work");
+    let slot = control
+        .reserve_v2_residency_slot(&state, &config, &membership, ThreadId::new())
+        .await
+        .expect("reserve slot");
+    let child = spawn_v2_subagent(&control, &state, config.clone(), root.thread_id, slot).await;
+    mark_thread_interrupted(child.thread.as_ref()).await;
+
+    control.schedule_completed_idle_eviction(child.thread_id, Duration::from_millis(50));
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    assert!(
+        manager.get_thread(child.thread_id).await.is_ok(),
+        "interrupted worker must not be auto-evicted by completed idle timer"
+    );
 }
 
 async fn spawn_v2_subagent(

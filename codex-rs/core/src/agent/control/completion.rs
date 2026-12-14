@@ -4,6 +4,7 @@
 //! Unconsumed results remain available to the source writer through graceful suspension.
 
 use super::LocalAgentControl;
+use super::residency::V2_COMPLETED_IDLE_EVICTION_DELAY;
 use crate::TurnStartOptions;
 use crate::agent::api::AgentTurnOutcome;
 use crate::agent_communication::AgentCommunicationContext;
@@ -92,7 +93,43 @@ impl LocalAgentControl {
             }
         }
 
-        let message = match (&status, outcome.error_info) {
+        self.deliver_terminal_notification(
+            parent_thread_id,
+            &parent_agent_path,
+            child_agent_path,
+            &status,
+            outcome.error_info,
+            outcome.thread_id,
+            &outcome.turn_id,
+            version,
+            trace,
+        )
+        .await;
+
+        if version.uses_v2_runtime()
+            && matches!(status, AgentStatus::Completed(_) | AgentStatus::Errored(_))
+        {
+            self.schedule_completed_idle_eviction(
+                outcome.thread_id,
+                V2_COMPLETED_IDLE_EVICTION_DELAY,
+            );
+        }
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    async fn deliver_terminal_notification(
+        &self,
+        parent_thread_id: codex_protocol::ThreadId,
+        parent_agent_path: &AgentPath,
+        child_agent_path: &AgentPath,
+        status: &AgentStatus,
+        error_info: Option<CodexErrorInfo>,
+        child_thread_id: codex_protocol::ThreadId,
+        turn_id: &str,
+        version: MultiAgentVersion,
+        trace: &ThreadTraceContext,
+    ) {
+        let message = match (status, error_info) {
             // V3 workers report successful results themselves.
             (AgentStatus::Completed(_), _) if version == MultiAgentVersion::V3 => return,
             (AgentStatus::Errored(error), Some(CodexErrorInfo::TooManyDenials)) => {
@@ -105,7 +142,7 @@ impl LocalAgentControl {
             _ => format_inter_agent_completion_message(
                 parent_agent_path.clone(),
                 child_agent_path.clone(),
-                &status,
+                status,
             ),
         };
         let Some(message) = message else {
@@ -114,7 +151,7 @@ impl LocalAgentControl {
         let trace_message = trace.is_enabled().then(|| message.clone());
         let mut communication = InterAgentCommunication::new(
             child_agent_path.clone(),
-            parent_agent_path,
+            parent_agent_path.clone(),
             Vec::new(),
             message,
             /*trigger_turn*/ false,
@@ -124,7 +161,7 @@ impl LocalAgentControl {
             .send_inter_agent_communication(
                 parent_thread_id,
                 communication,
-                AgentCommunicationContext::new(AgentCommunicationKind::Result, outcome.thread_id),
+                AgentCommunicationContext::new(AgentCommunicationKind::Result, child_thread_id),
                 TurnStartOptions::default(),
             )
             .await;
@@ -144,12 +181,12 @@ impl LocalAgentControl {
         }
         if let Some(message) = trace_message {
             trace.record_agent_result_interaction(
-                outcome.turn_id.as_str(),
+                turn_id,
                 parent_thread_id,
                 &AgentResultTracePayload {
                     child_agent_path: child_agent_path.as_str(),
                     message: &message,
-                    status: &status,
+                    status,
                 },
             );
         }

@@ -18,11 +18,15 @@ use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
+use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
+use std::time::Duration;
 use tracing::warn;
+
+pub(super) const V2_COMPLETED_IDLE_EVICTION_DELAY: Duration = Duration::from_secs(300);
 
 /// The result of trying to unload one exact MAv2 child runtime.
 #[derive(Debug, PartialEq, Eq)]
@@ -174,6 +178,7 @@ struct V2ResidencyState {
     // One entry per reservation. Concurrent reloads may target the same worker.
     pending: Vec<ThreadId>,
     limit_override: Option<usize>,
+    idle_evict_epochs: HashMap<ThreadId, u64>,
 }
 
 impl V2ResidencyState {
@@ -211,6 +216,7 @@ impl Drop for V2ResidencySlot {
             state.pending.swap_remove(index);
         }
         if self.committed {
+            bump_idle_epoch_in_state(&mut state, self.thread_id);
             touch_resident(&mut state.residents, self.thread_id);
         }
     }
@@ -230,6 +236,50 @@ impl LocalAgentControl {
         Arc::clone(&self.runtime.residency)
             .reserve_slot(state, capacity, membership, thread_id)
             .await
+    }
+
+    pub(super) fn schedule_completed_idle_eviction(&self, thread_id: ThreadId, delay: Duration) {
+        let epoch = self.runtime.residency.bump_idle_epoch(thread_id);
+        let control = self.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = control.runtime.shutdown.cancelled() => return,
+                _ = tokio::time::sleep(delay) => {}
+            }
+            if !control.runtime.residency.idle_epoch_matches(thread_id, epoch) {
+                return;
+            }
+            let Ok(membership) = control.runtime.admit_start() else {
+                return;
+            };
+            let Ok(state) = control.runtime.upgrade() else {
+                return;
+            };
+            let Ok(thread) = state.get_thread(thread_id).await else {
+                return;
+            };
+            if !matches!(
+                thread.agent_status().await,
+                AgentStatus::Completed(_) | AgentStatus::Errored(_)
+            ) {
+                return;
+            }
+            if thread.session.services.unified_exec_manager.has_processes().await
+                || thread.session.hooks().has_pending_async_tasks()
+            {
+                return;
+            }
+            if !control.runtime.residency.idle_epoch_matches(thread_id, epoch) {
+                return;
+            }
+            // Use Standard rather than PreserveSessionState because V2 code_mode workers set
+            // code_mode_service.has_executed() on every tool call; live processes/hooks are
+            // already guarded above and completed history reloads from rollout + EvictedEnvironments.
+            let _ = state
+                .try_evict_v2_thread(thread, &membership, ThreadEvictionPolicy::Standard)
+                .await;
+        });
     }
 }
 
@@ -323,6 +373,7 @@ impl V2Residency {
                 let max_threads = state.limit_override.unwrap_or(configured_capacity);
                 if state.occupied_slots() < max_threads {
                     state.pending.push(thread_id);
+                    bump_idle_epoch_in_state(&mut state, thread_id);
                     return Ok(V2ResidencySlot {
                         residency: Arc::clone(&self),
                         thread_id,
@@ -393,6 +444,7 @@ impl V2Residency {
 
     fn touch(&self, thread_id: ThreadId) {
         let mut state = self.state();
+        bump_idle_epoch_in_state(&mut state, thread_id);
         // A delivery can pin a published worker before its spawn or reload
         // finishes. Its reservation already counts it and protects it from eviction.
         if !state.pending.contains(&thread_id) {
@@ -400,11 +452,27 @@ impl V2Residency {
         }
     }
 
+    fn bump_idle_epoch(&self, thread_id: ThreadId) -> u64 {
+        bump_idle_epoch_in_state(&mut self.state(), thread_id)
+    }
+
+    fn idle_epoch_matches(&self, thread_id: ThreadId, expected: u64) -> bool {
+        self.state().idle_evict_epochs.get(&thread_id).copied() == Some(expected)
+    }
+
     fn remove(&self, thread_id: ThreadId) {
-        self.state()
+        let mut state = self.state();
+        state
             .residents
             .retain(|resident_thread_id| *resident_thread_id != thread_id);
+        state.idle_evict_epochs.remove(&thread_id);
     }
+}
+
+fn bump_idle_epoch_in_state(state: &mut V2ResidencyState, thread_id: ThreadId) -> u64 {
+    let epoch = state.idle_evict_epochs.entry(thread_id).or_insert(0);
+    *epoch = epoch.wrapping_add(1);
+    *epoch
 }
 
 fn touch_resident(residents: &mut VecDeque<ThreadId>, thread_id: ThreadId) {
