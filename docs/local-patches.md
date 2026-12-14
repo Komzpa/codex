@@ -1,6 +1,6 @@
 # Local source-refresh patches
 
-This branch is rebased on upstream `21765ec280336e7934916682af871d2d7893c859`. It retains focused
+This branch is rebased on upstream `35f04c93ba166c201de625c4125c17805088de67`. It retains focused
 patches that upstream did not yet cover. The archive used to reconstruct the
 set was `9c57bef5d1`; the entries below describe the current behavior, not the
 old replay chronology.
