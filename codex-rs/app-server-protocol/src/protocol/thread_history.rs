@@ -65,6 +65,7 @@ use codex_rollout::CompactedItem;
 use codex_rollout::RolloutItem;
 use std::borrow::Borrow;
 use std::collections::HashMap;
+use std::sync::Arc;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -984,7 +985,7 @@ impl ThreadHistoryBuilder {
             status: String::new(),
             revised_prompt: None,
             image: GeneratedImageRef::Inline {
-                result: String::new(),
+                result: Arc::default(),
             },
             transparent_background: None,
             failure: None,
@@ -1649,7 +1650,7 @@ impl ThreadHistoryBuilder {
 
     fn build_user_inputs(&self, payload: &UserMessageEvent) -> Vec<UserInput> {
         let mut content = Vec::new();
-        if !payload.message.trim().is_empty() {
+        if !payload.text_elements.is_empty() || !payload.message.trim().is_empty() {
             content.push(UserInput::Text {
                 text: payload.message.clone(),
                 text_elements: payload

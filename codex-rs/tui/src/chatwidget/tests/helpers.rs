@@ -908,7 +908,7 @@ pub(super) fn handle_image_generation_end(
                 status: status.into(),
                 revised_prompt,
                 image: GeneratedImageRef::Inline {
-                    result: String::new(),
+                    result: Arc::default(),
                 },
                 transparent_background: None,
                 failure: None,
@@ -1146,6 +1146,7 @@ pub(super) fn pending_steer(text: &str) -> PendingSteer {
         client_id: "test-submission".to_string(),
         admitted_turn_id: None,
         retry_on_interrupt: false,
+        needs_confirmation: false,
         optimistically_rendered: false,
         user_message: UserMessage::from(text),
         history_record: UserMessageHistoryRecord::UserMessageText,

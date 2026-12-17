@@ -18,7 +18,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 const MAX_PARITY_SCAN_FILES: usize = 10_000;
-const MAX_ROLLOUT_HEADER_BYTES: u64 = 256 * 1024;
+const MAX_ROLLOUT_HEADER_BYTES: usize = 256 * 1024;
 const MAX_ROLLOUT_HEADER_LINES: usize = 64;
 const SAMPLE_LIMIT: usize = 5;
 const SUMMARY_LIMIT: usize = 8;
@@ -527,8 +527,7 @@ async fn scan_rollout_root(root: &Path, archived: bool, scan: &mut RolloutScan) 
 
 async fn thread_id_from_rollout(path: &Path) -> RolloutThreadId {
     let mut lines =
-        match codex_rollout::open_rollout_line_reader_with_limit(path, MAX_ROLLOUT_HEADER_BYTES)
-            .await
+        match codex_rollout::open_bounded_rollout_line_reader(path, MAX_ROLLOUT_HEADER_BYTES).await
         {
             Ok(lines) => lines,
             Err(err) => return RolloutThreadId::Unusable(err.to_string()),
