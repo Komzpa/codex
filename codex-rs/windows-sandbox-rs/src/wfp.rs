@@ -1,7 +1,5 @@
-#![cfg(target_os = "windows")]
-
-#[path = "wfp_filter_specs.rs"]
 mod filter_specs;
+mod loopback;
 
 use crate::to_wide;
 use anyhow::Result;
@@ -9,23 +7,24 @@ use std::ffi::OsStr;
 use std::mem::zeroed;
 use std::ptr::null;
 use std::ptr::null_mut;
-use windows_sys::core::GUID;
 use windows_sys::Win32::Foundation::FWP_E_ALREADY_EXISTS;
 use windows_sys::Win32::Foundation::FWP_E_FILTER_NOT_FOUND;
 use windows_sys::Win32::Foundation::FWP_E_NOT_FOUND;
+use windows_sys::Win32::Foundation::FWP_E_PROVIDER_NOT_FOUND;
+use windows_sys::Win32::Foundation::FWP_E_SUBLAYER_NOT_FOUND;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Foundation::HLOCAL;
 use windows_sys::Win32::Foundation::LocalFree;
-use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_ACTRL_MATCH_FILTER;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_ACTION_BLOCK;
+use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_ACTRL_MATCH_FILTER;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_BYTE_BLOB;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_CONDITION_VALUE0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_CONDITION_VALUE0_0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_EMPTY;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_MATCH_EQUAL;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_SECURITY_DESCRIPTOR_TYPE;
-use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_UINT16;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_UINT8;
+use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_UINT16;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWP_VALUE0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_ACTION0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_ACTION0_0;
@@ -33,21 +32,23 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_CONDIT
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_CONDITION_IP_PROTOCOL;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_CONDITION_IP_REMOTE_PORT;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_DISPLAY_DATA0;
-use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_FILTER0;
-use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_FILTER0_0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_FILTER_CONDITION0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_FILTER_FLAG_PERSISTENT;
-use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_PROVIDER0;
+use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_FILTER0;
+use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_FILTER0_0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_PROVIDER_FLAG_PERSISTENT;
+use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_PROVIDER0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_SESSION0;
-use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_SUBLAYER0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_SUBLAYER_FLAG_PERSISTENT;
+use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FWPM_SUBLAYER0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FwpmEngineClose0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FwpmEngineOpen0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FwpmFilterAdd0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FwpmFilterDeleteByKey0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FwpmProviderAdd0;
+use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FwpmProviderDeleteByKey0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FwpmSubLayerAdd0;
+use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FwpmSubLayerDeleteByKey0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FwpmTransactionAbort0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FwpmTransactionBegin0;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::FwpmTransactionCommit0;
@@ -58,10 +59,12 @@ use windows_sys::Win32::Security::Authorization::GRANT_ACCESS;
 use windows_sys::Win32::Security::PSECURITY_DESCRIPTOR;
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
 use windows_sys::Win32::System::Threading::INFINITE;
+use windows_sys::core::GUID;
 
+use filter_specs::BASE_FILTERS;
 use filter_specs::ConditionSpec;
-use filter_specs::FILTER_SPECS;
 use filter_specs::FilterSpec;
+use filter_specs::all_filters;
 
 const SESSION_NAME: &str = "Codex Windows Sandbox WFP";
 const PROVIDER_NAME: &str = "Codex Windows Sandbox WFP";
@@ -75,26 +78,50 @@ const SUBLAYER_DESCRIPTION: &str = "Persistent WFP sublayer for Codex Windows sa
 const PROVIDER_KEY: GUID = GUID::from_u128(0x2e31d31c_3948_4753_9117_e5d1a6496f41);
 const SUBLAYER_KEY: GUID = GUID::from_u128(0xe65054fd_4d32_4c7c_95ef_621f0cf6431a);
 
-/// Installs the persistent Codex WFP filters for `account`.
-///
-/// This is intended to run from the already-elevated setup helper. Callers
-/// should treat any returned error as non-fatal to the rest of setup.
-pub fn install_wfp_filters_for_account(account: &str) -> Result<usize> {
-    let engine = Engine::open()?;
+/// Replace the whole policy atomically, including filters omitted when local binding is on.
+pub fn install_wfp_filters_for_account(
+    account: &str,
+    blocked_tcp: Option<&[(u16, u16)]>,
+) -> Result<usize> {
+    let engine = Engine::open(INFINITE)?;
     let mut transaction = engine.begin_transaction()?;
     ensure_provider(engine.handle)?;
     ensure_sublayer(engine.handle)?;
+    delete_filters(engine.handle)?;
 
-    let user_condition = UserMatchCondition::for_account(account)?;
-    let mut installed_filter_count = 0;
-    for spec in FILTER_SPECS {
-        delete_filter_if_present(engine.handle, &spec.key)?;
-        add_filter(engine.handle, spec, &user_condition)?;
-        installed_filter_count += 1;
+    let user = UserMatchCondition::for_account(account)?;
+    for spec in BASE_FILTERS {
+        add_filter(engine.handle, spec, &user, Some(&PROVIDER_KEY), &[])?;
     }
-
+    let loopback_count = loopback::install(engine.handle, &user, blocked_tcp)?;
     transaction.commit()?;
-    Ok(installed_filter_count)
+    Ok(BASE_FILTERS.len() + loopback_count)
+}
+
+fn delete_filters(engine: HANDLE) -> Result<()> {
+    all_filters().try_for_each(|spec| delete_filter_if_present(engine, &spec.key))
+}
+
+pub(crate) fn remove_wfp_filters() -> Result<()> {
+    // Leave time for other cleanup if a WFP policy writer holds the transaction lock.
+    let engine = Engine::open(/*transaction_wait_timeout_ms*/ 1_000)?;
+    let mut transaction = engine.begin_transaction()?;
+    delete_filters(engine.handle)?;
+    for (result, operation, missing) in [
+        (
+            unsafe { FwpmSubLayerDeleteByKey0(engine.handle, &SUBLAYER_KEY) },
+            "FwpmSubLayerDeleteByKey0",
+            FWP_E_SUBLAYER_NOT_FOUND as u32,
+        ),
+        (
+            unsafe { FwpmProviderDeleteByKey0(engine.handle, &PROVIDER_KEY) },
+            "FwpmProviderDeleteByKey0",
+            FWP_E_PROVIDER_NOT_FOUND as u32,
+        ),
+    ] {
+        ensure_success_or(result, operation, &[missing, FWP_E_NOT_FOUND as u32])?;
+    }
+    transaction.commit()
 }
 
 /// Owns an open WFP engine handle and closes it on drop.
@@ -103,14 +130,14 @@ struct Engine {
 }
 
 impl Engine {
-    fn open() -> Result<Self> {
+    fn open(transaction_wait_timeout_ms: u32) -> Result<Self> {
         let session_name = to_wide(OsStr::new(SESSION_NAME));
         let mut session: FWPM_SESSION0 = unsafe { zeroed() };
         session.displayData = FWPM_DISPLAY_DATA0 {
             name: session_name.as_ptr() as *mut _,
             description: null_mut(),
         };
-        session.txnWaitTimeoutInMSec = INFINITE;
+        session.txnWaitTimeoutInMSec = transaction_wait_timeout_ms;
 
         let mut handle = HANDLE::default();
         let result = unsafe {
@@ -266,12 +293,17 @@ fn ensure_sublayer(engine: HANDLE) -> Result<()> {
     ensure_success_or(result, "FwpmSubLayerAdd0", &[FWP_E_ALREADY_EXISTS as u32])
 }
 
-/// Adds one blocking WFP filter from the static filter spec list.
-fn add_filter(engine: HANDLE, spec: &FilterSpec, user_condition: &UserMatchCondition) -> Result<()> {
+fn add_filter(
+    engine: HANDLE,
+    spec: &FilterSpec,
+    user_condition: &UserMatchCondition,
+    provider: Option<&GUID>,
+    extra_conditions: &[FWPM_FILTER_CONDITION0],
+) -> Result<()> {
     let filter_name = to_wide(OsStr::new(spec.name));
     let filter_description = to_wide(OsStr::new(spec.description));
     let mut filter_conditions = build_conditions(spec.conditions, user_condition);
-    let provider_key = PROVIDER_KEY;
+    filter_conditions.extend_from_slice(extra_conditions);
     let filter = FWPM_FILTER0 {
         filterKey: spec.key,
         displayData: FWPM_DISPLAY_DATA0 {
@@ -279,7 +311,7 @@ fn add_filter(engine: HANDLE, spec: &FilterSpec, user_condition: &UserMatchCondi
             description: filter_description.as_ptr() as *mut _,
         },
         flags: FWPM_FILTER_FLAG_PERSISTENT,
-        providerKey: &provider_key as *const _ as *mut _,
+        providerKey: provider.map_or(null_mut(), |key| std::ptr::from_ref(key).cast_mut()),
         providerData: empty_blob(),
         layerKey: spec.layer_key,
         subLayerKey: SUBLAYER_KEY,
@@ -288,7 +320,9 @@ fn add_filter(engine: HANDLE, spec: &FilterSpec, user_condition: &UserMatchCondi
         filterCondition: filter_conditions.as_mut_ptr(),
         action: FWPM_ACTION0 {
             r#type: FWP_ACTION_BLOCK,
-            Anonymous: FWPM_ACTION0_0 { filterType: zero_guid() },
+            Anonymous: FWPM_ACTION0_0 {
+                filterType: zero_guid(),
+            },
         },
         Anonymous: FWPM_FILTER0_0 { rawContext: 0 },
         reserved: null_mut(),
@@ -388,22 +422,28 @@ fn zero_guid() -> GUID {
 
 #[cfg(test)]
 mod tests {
-    use super::FILTER_SPECS;
+    use super::all_filters;
     use pretty_assertions::assert_eq;
     use std::collections::BTreeSet;
 
     #[test]
     fn filter_keys_are_unique() {
-        let keys = FILTER_SPECS
-            .iter()
-            .map(|spec| (spec.key.data1, spec.key.data2, spec.key.data3, spec.key.data4))
+        let keys = all_filters()
+            .map(|spec| {
+                (
+                    spec.key.data1,
+                    spec.key.data2,
+                    spec.key.data3,
+                    spec.key.data4,
+                )
+            })
             .collect::<BTreeSet<_>>();
-        assert_eq!(keys.len(), FILTER_SPECS.len());
+        assert_eq!(keys.len(), all_filters().count());
     }
 
     #[test]
     fn filter_names_are_unique() {
-        let names = FILTER_SPECS.iter().map(|spec| spec.name).collect::<BTreeSet<_>>();
-        assert_eq!(names.len(), FILTER_SPECS.len());
+        let names = all_filters().map(|spec| spec.name).collect::<BTreeSet<_>>();
+        assert_eq!(names.len(), all_filters().count());
     }
 }

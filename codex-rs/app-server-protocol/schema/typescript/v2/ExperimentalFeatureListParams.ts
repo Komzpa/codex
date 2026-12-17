@@ -10,4 +10,18 @@ cursor?: string | null,
 /**
  * Optional page size; defaults to a reasonable server-side value.
  */
-limit?: number | null, };
+limit?: number | null,
+/**
+ * Optional loaded thread id. Pass this when showing feature state for an
+ * existing thread so enablement is computed from that thread's refreshed
+ * config, including project-local config for the thread's cwd.
+ */
+threadId?: string | null,
+/**
+ * Restrict the catalog to these names before pagination. Unknown names are ignored.
+ */
+names?: Array<string> | null,
+/**
+ * Return this page in `states` instead of `data`, keeping any display text.
+ */
+compact?: boolean | null, };

@@ -1,0 +1,18 @@
+---
+source: tui/src/app/tests.rs
+expression: transcript
+---
+
+  >_ OpenAI Codex (v0.0.0)
+     /tmp/project
+
+
+› retained prompt
+
+  [Image #1]
+  [Image #2]
+
+› selected prompt [Image #1]
+
+
+• Conversation reverted to this point. File changes are unchanged.

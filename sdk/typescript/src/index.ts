@@ -14,10 +14,14 @@ export type {
 export type {
   ThreadItem,
   AgentMessageItem,
+  MessagePhase,
   ReasoningItem,
   CommandExecutionItem,
   FileChangeItem,
   McpToolCallItem,
+  ToolCallItem,
+  CollabToolCallItem,
+  FunctionCallOutputItem,
   WebSearchItem,
   TodoListItem,
   ErrorItem,
@@ -37,4 +41,4 @@ export type {
   ModelReasoningEffort,
   WebSearchMode,
 } from "./threadOptions";
-export type { TurnOptions } from "./turnOptions";
+export type { CyberAccessProgram, TurnOptions } from "./turnOptions";

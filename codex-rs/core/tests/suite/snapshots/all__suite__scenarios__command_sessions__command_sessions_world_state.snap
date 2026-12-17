@@ -1,0 +1,217 @@
+---
+source: core/tests/suite/scenarios_command_sessions_tests.rs
+expression: "context_snapshot::format_request_history_snapshot(\"A Code Mode script drops its command handle. WorldState retains it while polling is unavailable, restores it after compaction, preserves exited results, clears drained sessions, and deletes stale handles after restart.\",\n&responses::received_responses_requests(server).await,\n&ContextSnapshotOptions::default().rewrite_known_segments(),)"
+---
+Scenario: A Code Mode script drops its command handle. WorldState retains it while polling is unavailable, restores it after compaction, preserves exited results, clears drained sessions, and deletes stale handles after restart.
+
+## Window 1
+-- request 1 (turn) --
+00:additional_tools/developer (3; hash=478f64bfc0038160):
+        - namespace/functions; hash=6aa30319a5b9674f
+          - custom/exec
+          - function/wait
+          - function/request_user_input_async
+          - function/list_agent_models
+        - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
+          - function/sleep
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=0fedd908bc854590
+          - function/followup_task
+          - function/interrupt_agent
+          - function/list_agents
+          - function/send_message
+          - function/spawn_agent
+          - function/wait_agent
+01:message/developer:
+    <MODEL_INSTRUCTIONS>
+02:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - message_user: Ask the user questions.
+        </tools>
+03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
+    <MULTI_AGENT_MODE>
+05:message/user:
+    <ENVIRONMENT_CONTEXT>
+06:message/user:
+    Start the command and print only its output.
+07:configuration_update:reasoning={"effort":"low"}
+-- request 2 (turn) --
+08:custom_tool_call/exec:// @exec: {"yield_time_ms": 30000}
+    const result = await tools.exec_command({cmd: "while [ ! -f release-command ]; do sleep 0.02; done; prin...inished; exit 7", login: false, yield_time_ms: 250}); [hash=836937cabebedcb5]
+    text(result.output);
+09:custom_tool_call_output:Script completed
+    Wall time <DURATION> seconds
+    Output:
+
+10:message/developer:
+    <command_sessions>running 1000</command_sessions>
+-- request 3 (turn) --
+11:message/user:
+    Keep the command running.
+
+## Window 2 (after request 3: settings changed (model))
+-- request 4 (turn) --
+00:additional_tools/developer (3; hash=478f64bfc0038160):
+        - namespace/functions; hash=6aa30319a5b9674f
+          - custom/exec
+          - function/wait
+          - function/request_user_input_async
+          - function/list_agent_models
+        - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
+          - function/sleep
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=0fedd908bc854590
+          - function/followup_task
+          - function/interrupt_agent
+          - function/list_agents
+          - function/send_message
+          - function/spawn_agent
+          - function/wait_agent
+01:message/developer:
+    <MODEL_INSTRUCTIONS>
+02:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - message_user: Ask the user questions.
+        </tools>
+03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
+    <MULTI_AGENT_MODE>
+05:message/user:
+    <ENVIRONMENT_CONTEXT>
+06:message/user:
+    Start the command and print only its output.
+07:configuration_update:reasoning={"effort":"low"}
+08:custom_tool_call/exec:// @exec: {"yield_time_ms": 30000}
+    const result = await tools.exec_command({cmd: "while [ ! -f release-command ]; do sleep 0.02; done; prin...inished; exit 7", login: false, yield_time_ms: 250}); [hash=836937cabebedcb5]
+    text(result.output);
+09:custom_tool_call_output:Script completed
+    Wall time <DURATION> seconds
+    Output:
+
+10:message/developer:
+    <command_sessions>running 1000</command_sessions>
+11:message/user:
+    Keep the command running.
+12:message/developer:
+    <command_sessions>running 1000 | write_stdin unavailable</command_sessions>
+13:message/developer:
+    Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
+    - Tool: tools.exec_command
+    - Tool: tools.write_stdin
+14:message/developer:
+    <model_instructions>
+    The current model is no-command-polling.
+    </model_instructions>
+15:message/user:
+    Check the command while polling is unavailable.
+16:configuration_update:reasoning={"effort":"low"}
+-- request 5 (compaction) --
+17:compaction_trigger
+
+## Window 3 (after request 5: input diverged at item 00, settings changed (model))
+-- request 6 (turn) --
+00:additional_tools/developer (3; hash=3da98e65f9bf86a9):
+        - namespace/functions; hash=c249b5f3895113b2
+          - custom/exec
+          - function/wait
+          - function/request_user_input_async
+          - function/list_agent_models
+        - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
+          - function/sleep
+        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=0fedd908bc854590
+          - function/followup_task
+          - function/interrupt_agent
+          - function/list_agents
+          - function/send_message
+          - function/spawn_agent
+          - function/wait_agent
+01:message/developer:
+    <MODEL_INSTRUCTIONS>
+02:message/user:
+    Start the command and print only its output.
+03:message/user:
+    Keep the command running.
+04:message/developer[3]:
+    [01] <command_sessions>running 1000 | write_stdin unavailable</command_sessions>
+    [02] <PERMISSIONS_INSTRUCTIONS>
+    [03] <tools>
+        Deferred tool namespaces:
+        - message_user: Ask the user questions.
+        </tools>
+05:message/developer:
+    <MULTI_AGENT_ROLE>
+06:message/developer:
+    <MULTI_AGENT_MODE>
+07:message/user:
+    <ENVIRONMENT_CONTEXT>
+08:message/user:
+    Check the command while polling is unavailable.
+09:compaction:encrypted=true; chars=18; hash=d39d579de36e4e75
+10:message/developer:
+    <command_sessions>running 1000</command_sessions>
+11:message/developer:
+    Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
+
+    ## Namespace: functions
+    ### `exec_command`
+    Runs a command in a PTY, returning output or a session ID for ongoing interaction.
+
+    exec tool declaration:
+    ```ts
+    <OMITTED 58 LINES; ~631 TOKENS; hash=4bcd0b4fff624dc6>
+      // Command output text, possibly truncated.
+      output: string;
+      // Session identifier to pass to write_stdin when the process is still running.
+      session_id?: number;
+      // Elapsed wall time spent waiting for output in seconds.
+      wall_time_seconds: number;
+    }>; };
+    ```
+12:message/developer:
+    <model_instructions>
+    The current model is gpt-6-astra.
+    </model_instructions>
+13:message/user:
+    Check the command after compaction with polling restored.
+-- request 7 (turn) --
+14:message/developer:
+    <command_sessions>exited; poll to collect 1000</command_sessions>
+15:message/user:
+    Check the command after it exits.
+-- request 8 (turn) --
+16:message/user:
+    Collect the final command result.
+-- request 9 (turn) --
+17:custom_tool_call/exec:const result = await tools.write_stdin({session_id: 1000, chars: ""}); text({output: result.output, exit_code: result.exit_code});
+18:custom_tool_call_output:Script completed
+    Wall time <DURATION> seconds
+    Output:
+     | {"output":"finished","exit_code":7}
+19:message/developer:
+    <command_sessions>none</command_sessions>
+-- request 10 (turn) --
+20:message/user:
+    Start another command before restarting.
+-- request 11 (turn) --
+21:custom_tool_call/exec:// @exec: {"yield_time_ms": 30000}
+    const result = await tools.exec_command({cmd: "while [ ! -f release-second-command ]; do sleep 0.02; don...inished; exit 7", login: false, yield_time_ms: 250}); [hash=f914f064e7e2bfce]
+    text(result.output);
+22:custom_tool_call_output:Script completed
+    Wall time <DURATION> seconds
+    Output:
+
+23:message/developer:
+    <command_sessions>running 1001</command_sessions>
+-- request 12 (turn) --
+24:message/developer:
+    <command_sessions>none</command_sessions>
+25:message/user:
+    <ENVIRONMENT_CONTEXT>
+26:message/user:
+    Check command sessions after restarting.
+27:configuration_update:reasoning={"effort":"low"}

@@ -1,13 +1,20 @@
-pub(crate) mod cache;
+pub mod cache;
+mod catalog;
 pub mod collaboration_mode_presets;
 pub(crate) mod config;
+mod lookup;
 pub mod manager;
 pub mod model_info;
 pub mod model_presets;
+mod originator;
 pub mod test_support;
 
-pub use codex_app_server_protocol::AuthMode;
+pub use catalog::CatalogModel;
+pub use catalog::ModelOrigin;
+pub use codex_protocol::auth::AuthMode;
 pub use config::ModelsManagerConfig;
+pub use lookup::CatalogLookupPurpose;
+pub use originator::ModelCatalogOriginator;
 
 /// Load the bundled model catalog shipped with `codex-models-manager`.
 pub fn bundled_models_response()

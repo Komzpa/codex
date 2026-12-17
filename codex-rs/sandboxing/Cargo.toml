@@ -7,25 +7,48 @@ license.workspace = true
 [lib]
 name = "codex_sandboxing"
 path = "src/lib.rs"
+doctest = false
 
 [lints]
 workspace = true
 
 [dependencies]
+anyhow = { workspace = true }
+codex-mxc-sandbox = { workspace = true }
 codex-network-proxy = { workspace = true }
 codex-protocol = { workspace = true }
+codex-uds = { workspace = true }
 codex-utils-absolute-path = { workspace = true }
+codex-utils-path-uri = { workspace = true }
+codex-utils-pty = { workspace = true }
+codex-windows-sandbox = { workspace = true }
 dunce = { workspace = true }
 libc = { workspace = true }
+lru = { workspace = true }
 serde_json = { workspace = true }
 regex-lite = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync"] }
 tracing = { workspace = true, features = ["log"] }
-url = { workspace = true }
 which = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+codex-statsig = { workspace = true }
+once_cell = { workspace = true }
+rustix = { workspace = true, features = ["fs"] }
+tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "net", "process"] }
+
+[target.'cfg(unix)'.dependencies]
+codex-shell-command = { workspace = true }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+codex-otel = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+codex-utils-home-dir = { workspace = true }
 
 [dev-dependencies]
 anyhow = { workspace = true }
-async-trait = { workspace = true }
+codex-utils-cargo-bin = { workspace = true }
 pretty_assertions = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }

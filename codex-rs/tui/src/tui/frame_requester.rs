@@ -20,6 +20,11 @@ use tokio::sync::mpsc;
 
 use super::frame_rate_limiter::FrameRateLimiter;
 
+// Use the same clock as sleep_until, including when Tokio time is paused.
+fn frame_now() -> Instant {
+    tokio::time::Instant::now().into_std()
+}
+
 /// A requester for scheduling future frame draws on the TUI event loop.
 ///
 /// This is the handler side of an actor/handler pair with `FrameScheduler`, which coalesces
@@ -47,12 +52,12 @@ impl FrameRequester {
 
     /// Schedule a frame draw as soon as possible.
     pub fn schedule_frame(&self) {
-        let _ = self.frame_schedule_tx.send(Instant::now());
+        self.schedule_frame_in(Duration::ZERO);
     }
 
     /// Schedule a frame draw to occur after the specified duration.
     pub fn schedule_frame_in(&self, dur: Duration) {
-        let _ = self.frame_schedule_tx.send(Instant::now() + dur);
+        let _ = self.frame_schedule_tx.send(frame_now() + dur);
     }
 }
 
@@ -97,7 +102,7 @@ impl FrameScheduler {
         const ONE_YEAR: Duration = Duration::from_secs(60 * 60 * 24 * 365);
         let mut next_deadline: Option<Instant> = None;
         loop {
-            let target = next_deadline.unwrap_or_else(|| Instant::now() + ONE_YEAR);
+            let target = next_deadline.unwrap_or_else(|| frame_now() + ONE_YEAR);
             let deadline = tokio::time::sleep_until(target.into());
             tokio::pin!(deadline);
 
@@ -118,8 +123,17 @@ impl FrameScheduler {
                 _ = &mut deadline => {
                     if next_deadline.is_some() {
                         next_deadline = None;
-                        self.rate_limiter.mark_emitted(target);
+                        // Count before notifying so requests triggered by this draw survive.
+                        let coalesced = self.receiver.len();
+                        self.rate_limiter.mark_emitted(frame_now());
                         let _ = self.draw_tx.send(());
+
+                        // Drain cooperatively after the draw, even for a large backlog.
+                        for _ in 0..coalesced {
+                            if self.receiver.recv().await.is_none() {
+                                return;
+                            }
+                        }
                     }
                 }
             }
@@ -132,6 +146,19 @@ mod tests {
     use super::*;
     use tokio::time;
     use tokio_util::time::FutureExt;
+
+    impl FrameRequester {
+        /// Create a frame requester and expose its request channel for deterministic tests.
+        pub(crate) fn test_channel() -> (Self, mpsc::UnboundedReceiver<Instant>) {
+            let (tx, rx) = mpsc::unbounded_channel();
+            (
+                FrameRequester {
+                    frame_schedule_tx: tx,
+                },
+                rx,
+            )
+        }
+    }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn test_schedule_frame_immediate_triggers_once() {
@@ -161,6 +188,8 @@ mod tests {
         let (draw_tx, mut draw_rx) = broadcast::channel(16);
         let requester = FrameRequester::new(draw_tx);
 
+        // Separate the paused clock from real time before scheduling the delay.
+        time::advance(Duration::from_secs(1)).await;
         requester.schedule_frame_in(Duration::from_millis(50));
 
         // Advance less than the delay: no draw yet.
@@ -187,15 +216,15 @@ mod tests {
         let (draw_tx, mut draw_rx) = broadcast::channel(16);
         let requester = FrameRequester::new(draw_tx);
 
-        // Schedule multiple immediate requests close together.
-        requester.schedule_frame();
-        requester.schedule_frame();
-        requester.schedule_frame();
+        // Queue a burst large enough to span multiple cooperative task budgets.
+        for _ in 0..1_000 {
+            requester.schedule_frame();
+        }
 
         // Allow the scheduler to process and hit the coalesced deadline.
         time::advance(Duration::from_millis(1)).await;
 
-        // Expect only a single draw notification despite three requests.
+        // Expect only a single draw notification for the entire burst.
         let first = draw_rx
             .recv()
             .timeout(Duration::from_millis(50))
@@ -203,9 +232,16 @@ mod tests {
             .expect("timed out waiting for coalesced draw");
         assert!(first.is_ok(), "broadcast closed unexpectedly");
 
-        // No additional draw should be sent for the same coalesced batch.
-        let second = draw_rx.recv().timeout(Duration::from_millis(20)).await;
-        assert!(second.is_err(), "unexpected extra draw received");
+        // A request made in response to the draw must survive the previous batch.
+        requester.schedule_frame_in(Duration::from_millis(50));
+        let early = draw_rx.recv().timeout(Duration::from_millis(20)).await;
+        assert!(early.is_err(), "unexpected extra draw received");
+        draw_rx
+            .recv()
+            .timeout(Duration::from_millis(50))
+            .await
+            .expect("timed out waiting for the next batch")
+            .expect("broadcast closed unexpectedly");
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -263,6 +299,36 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn test_late_draw_still_limits_the_next_frame() {
+        let (draw_tx, mut draw_rx) = broadcast::channel(16);
+        let requester = FrameRequester::new(draw_tx);
+        requester.schedule_frame();
+        time::advance(MIN_FRAME_INTERVAL * 2).await;
+
+        draw_rx
+            .recv()
+            .timeout(Duration::from_millis(50))
+            .await
+            .expect("timed out waiting for overdue draw")
+            .expect("broadcast closed unexpectedly");
+
+        requester.schedule_frame();
+        draw_rx
+            .recv()
+            .timeout(Duration::from_millis(1))
+            .await
+            .expect_err("a late draw must not trigger a redraw burst");
+
+        time::advance(MIN_FRAME_INTERVAL).await;
+        draw_rx
+            .recv()
+            .timeout(Duration::from_millis(50))
+            .await
+            .expect("timed out waiting for rate-limited draw")
+            .expect("broadcast closed unexpectedly");
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn test_rate_limit_clamps_early_delayed_requests() {
         let (draw_tx, mut draw_rx) = broadcast::channel(16);
         let requester = FrameRequester::new(draw_tx);
@@ -310,11 +376,11 @@ mod tests {
 
         requester.schedule_frame_in(Duration::from_millis(50));
 
-        time::advance(Duration::from_millis(49)).await;
+        time::advance(Duration::from_millis(48)).await;
         let early = draw_rx.recv().timeout(Duration::from_millis(1)).await;
         assert!(early.is_err(), "draw fired too early");
 
-        time::advance(Duration::from_millis(1)).await;
+        time::advance(Duration::from_millis(2)).await;
         let second = draw_rx
             .recv()
             .timeout(Duration::from_millis(50))
@@ -328,13 +394,13 @@ mod tests {
         let (draw_tx, mut draw_rx) = broadcast::channel(16);
         let requester = FrameRequester::new(draw_tx);
 
-        // Schedule multiple delayed draws; they should coalesce to the earliest (10ms).
+        // Schedule multiple delayed draws; they should coalesce to the earliest (20ms).
         requester.schedule_frame_in(Duration::from_millis(100));
         requester.schedule_frame_in(Duration::from_millis(20));
         requester.schedule_frame_in(Duration::from_millis(120));
 
         // Advance to just before the earliest deadline: no draw yet.
-        time::advance(Duration::from_millis(10)).await;
+        time::advance(Duration::from_millis(9)).await;
         let early = draw_rx.recv().timeout(Duration::from_millis(10)).await;
         assert!(early.is_err(), "draw fired too early");
 
